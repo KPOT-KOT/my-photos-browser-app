@@ -1,0 +1,554 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Random Photo Viewer</title>
+  <style>
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      grid-template-rows: auto 1fr auto;
+      gap: 12px;
+      padding: 16px;
+      font-family: system-ui, -apple-system, sans-serif;
+      background: #111;
+      color: #eee;
+      box-sizing: border-box;
+    }
+    header, footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .controls {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .explorer {
+      width: 100%;
+      max-width: 960px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .explorer.hidden {
+      display: none;
+    }
+    .toolbar {
+      background: #1a1a1a;
+      border: 1px solid #333;
+      border-radius: 8px;
+      padding: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .path-text {
+      font-size: 13px;
+      color: #bbb;
+      word-break: break-all;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+      gap: 12px;
+    }
+    .card {
+      background: #1c1c1c;
+      border: 1px solid #333;
+      border-radius: 8px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .card-title {
+      font-weight: 600;
+      word-break: break-word;
+    }
+    .card-meta {
+      font-size: 12px;
+      color: #aaa;
+      word-break: break-all;
+    }
+    .viewer {
+      display: none;
+      width: 100%;
+      height: 100%;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      overflow: hidden;
+    }
+    .viewer.active {
+      display: flex;
+    }
+    img {
+      max-width: 100%;
+      max-height: 70vh;
+      object-fit: contain;
+      border-radius: 6px;
+    }
+    .meta-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 16px;
+      align-items: center;
+      justify-content: center;
+      background: #1a1a1a;
+      border: 1px solid #333;
+      border-radius: 8px;
+      padding: 8px 14px;
+      font-size: 13px;
+      color: #ccc;
+    }
+    .meta-bar a {
+      color: #8ab4f8;
+      text-decoration: none;
+    }
+    .meta-bar a:hover {
+      text-decoration: underline;
+    }
+    button {
+      padding: 8px 14px;
+      font-size: 14px;
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <strong id="status"><%= totalRoots %> configured root folders (not indexed yet)</strong>
+    <div class="controls">
+      <button id="explorerBtn" type="button">Folder Explorer</button>
+      <button id="nextBtn" type="button" disabled>Random Photo</button>
+      <button id="autoBtn" type="button" disabled>Start Slideshow</button>
+      <button id="resetSeenBtn" type="button" disabled>Reset Seen</button>
+    </div>
+  </header>
+
+  <main>
+    <section id="folderExplorer" class="explorer">
+      <div class="toolbar">
+        <div>
+          <div id="currentDirLabel"><strong>Choose a root folder</strong></div>
+          <div id="currentDirPath" class="path-text">No photos are indexed while browsing.</div>
+        </div>
+        <div class="controls">
+          <button id="rootsBtn" type="button">All Roots</button>
+          <button id="upBtn" type="button" disabled>Up One Level</button>
+          <button id="indexCurrentBtn" type="button" disabled>Start Random Here</button>
+        </div>
+      </div>
+      <div id="explorerGrid" class="grid"></div>
+    </section>
+
+    <section id="photoViewer" class="viewer">
+      <img id="photo" alt="Randomly selected photo" />
+      <div id="photoMeta" class="meta-bar">
+        <span id="metaDate">Date taken: —</span>
+        <span id="metaLocation">Location: —</span>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <span id="filename">Browse folders and click "Start Random Here" to index photos</span>
+    <span id="progress"></span>
+  </footer>
+
+  <script>
+    const SLIDESHOW_MS = <%= slideshowIntervalMs %>;
+
+    let activeRootId = null;
+    let currentBrowsePath = null;
+    let parentBrowsePath = null;
+
+    let sessionId = null;
+    let activeFolderName = "";
+    let allPhotoIds = [];
+    let unseenIds = [];
+
+    let isLoading = false;
+    let slideshowActive = false;
+    let timer = null;
+
+    const explorerEl = document.getElementById("folderExplorer");
+    const explorerGridEl = document.getElementById("explorerGrid");
+    const currentDirLabelEl = document.getElementById("currentDirLabel");
+    const currentDirPathEl = document.getElementById("currentDirPath");
+    const viewerEl = document.getElementById("photoViewer");
+    const imgEl = document.getElementById("photo");
+    const metaDateEl = document.getElementById("metaDate");
+    const metaLocationEl = document.getElementById("metaLocation");
+
+    const statusEl = document.getElementById("status");
+    const filenameEl = document.getElementById("filename");
+    const progressEl = document.getElementById("progress");
+
+    const explorerBtn = document.getElementById("explorerBtn");
+    const rootsBtn = document.getElementById("rootsBtn");
+    const upBtn = document.getElementById("upBtn");
+    const indexCurrentBtn = document.getElementById("indexCurrentBtn");
+    const nextBtn = document.getElementById("nextBtn");
+    const autoBtn = document.getElementById("autoBtn");
+    const resetSeenBtn = document.getElementById("resetSeenBtn");
+
+    function renderMetadata(meta) {
+      metaDateEl.textContent = `Date taken: ${meta?.dateTaken || "Unknown"}`;
+
+      const lat = meta?.latitude;
+      const lon = meta?.longitude;
+      const placeName = meta?.placeName;
+      metaLocationEl.textContent = "";
+
+      if (typeof lat === "number" && typeof lon === "number") {
+        const label = document.createElement("span");
+        const locationText = placeName
+          ? `${placeName} (${lat}, ${lon})`
+          : `${lat}, ${lon}`;
+        label.textContent = `Location: ${locationText} `;
+
+        const link = document.createElement("a");
+        link.href = `https://www.openstreetmap.org/?mlat=${encodeURIComponent(lat)}&mlon=${encodeURIComponent(lon)}#map=15/${encodeURIComponent(lat)}/${encodeURIComponent(lon)}`;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        link.textContent = "(Map)";
+
+        metaLocationEl.appendChild(label);
+        metaLocationEl.appendChild(link);
+      } else {
+        metaLocationEl.textContent = "Location: Not available";
+      }
+    }
+
+    function clearTimer() {
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+    }
+
+    function stopSlideshow() {
+      slideshowActive = false;
+      clearTimer();
+      autoBtn.textContent = "Start Slideshow";
+    }
+
+    function scheduleNextSlideshowTick() {
+      clearTimer();
+      if (slideshowActive && sessionId && unseenIds.length > 0 && !isLoading) {
+        timer = setTimeout(showNextUnseenPhoto, SLIDESHOW_MS);
+      }
+    }
+
+    function updateProgress() {
+      if (!sessionId) {
+        progressEl.textContent = "";
+        return;
+      }
+      const seenCount = allPhotoIds.length - unseenIds.length;
+      progressEl.textContent = `Viewed ${seenCount} of ${allPhotoIds.length} in ${activeFolderName}`;
+    }
+
+    function showExplorerView() {
+      stopSlideshow();
+      sessionId = null;
+      viewerEl.classList.remove("active");
+      explorerEl.classList.remove("hidden");
+      renderMetadata(null);
+
+      nextBtn.disabled = true;
+      autoBtn.disabled = true;
+      resetSeenBtn.disabled = true;
+      progressEl.textContent = "";
+      filenameEl.textContent = 'Browse folders and click "Start Random Here" to index photos';
+
+      if (activeRootId === null) {
+        loadRoots();
+      } else {
+        browseDirectory(activeRootId, currentBrowsePath);
+      }
+    }
+
+    async function loadRoots() {
+      activeRootId = null;
+      currentBrowsePath = null;
+      parentBrowsePath = null;
+      upBtn.disabled = true;
+      indexCurrentBtn.disabled = true;
+
+      currentDirLabelEl.innerHTML = "<strong>Configured Root Folders</strong>";
+      currentDirPathEl.textContent = "Select a root folder to explore subdirectories.";
+      statusEl.textContent = "<%= totalRoots %> configured root folders (not indexed yet)";
+
+      const res = await fetch("/api/roots");
+      const data = await res.json();
+      const roots = data.roots || [];
+      explorerGridEl.innerHTML = "";
+
+      for (const root of roots) {
+        const card = document.createElement("div");
+        card.className = "card";
+
+        const title = document.createElement("div");
+        title.className = "card-title";
+        title.textContent = root.label;
+
+        const meta = document.createElement("div");
+        meta.className = "card-meta";
+        meta.textContent = root.resolvedPath;
+
+        const openBtn = document.createElement("button");
+        openBtn.type = "button";
+        openBtn.textContent = "Open Folder";
+        openBtn.addEventListener("click", () => browseDirectory(root.id, root.resolvedPath));
+
+        card.appendChild(title);
+        card.appendChild(meta);
+        card.appendChild(openBtn);
+        explorerGridEl.appendChild(card);
+      }
+    }
+
+    async function browseDirectory(rootId, dirPath) {
+      const query = new URLSearchParams({ rootId: String(rootId) });
+      if (dirPath) query.set("dir", dirPath);
+
+      const res = await fetch(`/api/browse?${query.toString()}`);
+      if (!res.ok) {
+        statusEl.textContent = "Unable to browse folder";
+        return;
+      }
+
+      const data = await res.json();
+      activeRootId = data.rootId;
+      currentBrowsePath = data.currentPath;
+      parentBrowsePath = data.parentPath;
+
+      upBtn.disabled = !parentBrowsePath;
+      indexCurrentBtn.disabled = false;
+
+      currentDirLabelEl.innerHTML = `<strong>Exploring:</strong> ${data.currentPath}`;
+      currentDirPathEl.textContent = `Direct images in this folder: ${data.directPhotoCount} • Subfolders: ${data.directories.length}`;
+      statusEl.textContent = "Browsing folders (no full photo index built yet)";
+
+      explorerGridEl.innerHTML = "";
+      if (data.directories.length === 0) {
+        const emptyNote = document.createElement("div");
+        emptyNote.className = "card-meta";
+        emptyNote.textContent =
+          'No subfolders here. Click "Start Random Here" to index photos in this folder.';
+        explorerGridEl.appendChild(emptyNote);
+        return;
+      }
+
+      for (const sub of data.directories) {
+        const card = document.createElement("div");
+        card.className = "card";
+
+        const title = document.createElement("div");
+        title.className = "card-title";
+        title.textContent = sub.name;
+
+        const meta = document.createElement("div");
+        meta.className = "card-meta";
+        meta.textContent = sub.fullPath;
+
+        const openBtn = document.createElement("button");
+        openBtn.type = "button";
+        openBtn.textContent = "Enter Folder";
+        openBtn.addEventListener("click", () => browseDirectory(activeRootId, sub.fullPath));
+
+        card.appendChild(title);
+        card.appendChild(meta);
+        card.appendChild(openBtn);
+        explorerGridEl.appendChild(card);
+      }
+    }
+
+    async function indexAndStartRandom(rootId, targetDir) {
+      if (isLoading) return;
+      stopSlideshow();
+      isLoading = true;
+      indexCurrentBtn.disabled = true;
+      statusEl.textContent = "Indexing selected folder...";
+
+      try {
+        const res = await fetch("/api/index", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ rootId, dir: targetDir }),
+        });
+
+        if (!res.ok) {
+          statusEl.textContent = "Failed to index folder";
+          return;
+        }
+
+        const data = await res.json();
+        sessionId = data.sessionId;
+        activeFolderName = data.folderName;
+        allPhotoIds = data.ids || [];
+        unseenIds = [...allPhotoIds];
+
+        explorerEl.classList.add("hidden");
+        viewerEl.classList.add("active");
+        renderMetadata(null);
+
+        const hasPhotos = allPhotoIds.length > 0;
+        autoBtn.disabled = !hasPhotos;
+        resetSeenBtn.disabled = !hasPhotos;
+
+        statusEl.textContent = `Indexed "${activeFolderName}" (${allPhotoIds.length} photos)`;
+        updateProgress();
+
+        if (!hasPhotos) {
+          nextBtn.disabled = true;
+          imgEl.removeAttribute("src");
+          filenameEl.textContent = "No matching photos found in this folder.";
+          return;
+        }
+      } finally {
+        isLoading = false;
+        if (currentBrowsePath) {
+          indexCurrentBtn.disabled = false;
+        }
+      }
+
+      await showNextUnseenPhoto();
+    }
+
+    function popRandomUnseenId() {
+      if (unseenIds.length === 0) return -1;
+      const idx = Math.floor(Math.random() * unseenIds.length);
+      const [chosen] = unseenIds.splice(idx, 1);
+      return chosen;
+    }
+
+    async function showNextUnseenPhoto() {
+      if (!sessionId || isLoading) return;
+
+      clearTimer();
+
+      if (unseenIds.length === 0) {
+        stopSlideshow();
+        statusEl.textContent = `All ${allPhotoIds.length} photos in "${activeFolderName}" have been shown`;
+        nextBtn.disabled = true;
+        autoBtn.disabled = true;
+        updateProgress();
+        return;
+      }
+
+      const photoIdx = popRandomUnseenId();
+      if (photoIdx < 0) return;
+
+      isLoading = true;
+      nextBtn.disabled = true;
+      updateProgress();
+      statusEl.textContent = `Folder: ${activeFolderName} — Loading photo...`;
+
+      try {
+        const res = await fetch(`/api/photo/${sessionId}/${photoIdx}`);
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status}`);
+        }
+
+        const nameHeader = res.headers.get("X-Photo-Name");
+        const decodedName = nameHeader ? decodeURIComponent(nameHeader) : "";
+
+        const metaHeader = res.headers.get("X-Photo-Meta");
+        let parsedMeta = null;
+        if (metaHeader) {
+          try {
+            parsedMeta = JSON.parse(decodeURIComponent(metaHeader));
+          } catch {
+            parsedMeta = null;
+          }
+        }
+
+        const blob = await res.blob();
+        const nextUrl = URL.createObjectURL(blob);
+        const prevUrl = imgEl.src;
+
+        imgEl.src = nextUrl;
+        if (typeof imgEl.decode === "function") {
+          await imgEl.decode().catch(() => {});
+        }
+
+        if (prevUrl && prevUrl.startsWith("blob:")) {
+          URL.revokeObjectURL(prevUrl);
+        }
+
+        filenameEl.textContent = decodedName;
+        renderMetadata(parsedMeta);
+        statusEl.textContent = `Folder: ${activeFolderName}`;
+      } catch (err) {
+        console.error("Photo load error:", err);
+        statusEl.textContent = `Failed to load photo (${err.message}) — click Random Photo to retry`;
+      } finally {
+        isLoading = false;
+        if (sessionId && unseenIds.length > 0) {
+          nextBtn.disabled = false;
+        }
+        scheduleNextSlideshowTick();
+      }
+    }
+
+    explorerBtn.addEventListener("click", showExplorerView);
+    rootsBtn.addEventListener("click", loadRoots);
+    upBtn.addEventListener("click", () => {
+      if (activeRootId !== null && parentBrowsePath) {
+        browseDirectory(activeRootId, parentBrowsePath);
+      }
+    });
+    indexCurrentBtn.addEventListener("click", () => {
+      if (activeRootId !== null && currentBrowsePath) {
+        indexAndStartRandom(activeRootId, currentBrowsePath);
+      }
+    });
+
+    nextBtn.addEventListener("click", showNextUnseenPhoto);
+
+    resetSeenBtn.addEventListener("click", async () => {
+      if (!sessionId || isLoading) return;
+      stopSlideshow();
+      unseenIds = [...allPhotoIds];
+      nextBtn.disabled = allPhotoIds.length === 0;
+      autoBtn.disabled = allPhotoIds.length === 0;
+      updateProgress();
+      await showNextUnseenPhoto();
+    });
+
+    autoBtn.addEventListener("click", () => {
+      if (slideshowActive) {
+        stopSlideshow();
+      } else {
+        slideshowActive = true;
+        autoBtn.textContent = "Stop Slideshow";
+        if (!isLoading) {
+          scheduleNextSlideshowTick();
+        }
+      }
+    });
+
+    document.addEventListener("keydown", (e) => {
+      if (e.code === "Space" && sessionId && !nextBtn.disabled && !isLoading) {
+        e.preventDefault();
+        showNextUnseenPhoto();
+      }
+    });
+
+    loadRoots();
+  </script>
+</body>
+</html>
