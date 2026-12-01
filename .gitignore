@@ -1,0 +1,26 @@
+# Dependencies
+node_modules/
+
+# Optional: exclude lockfile if you want npm install to resolve fresh versions
+package-lock.json
+
+# Environment variables and local secrets
+.env
+.env.*
+!.env.example
+
+# Build outputs and logs
+dist/
+build/
+coverage/
+*.log
+npm-debug.log*
+
+# OS and editor artifacts
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# configuration file
+config.json
