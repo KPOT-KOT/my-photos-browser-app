@@ -79,7 +79,7 @@ function initGeocoder(dumpDirectory) {
     geocoder.init(
       {
         dumpDirectory,
-        citiesFileOverride: "cities15000",
+        citiesFileOverride: "cities1000",
         load: {
           admin1: true,
           admin2: false,
