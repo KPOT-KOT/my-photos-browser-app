@@ -369,6 +369,14 @@ app.post("/api/index", async (req, res, next) => {
   }
 });
 
+function isSafariBrowser(req) {
+  const ua = String(req.get("user-agent") || "");
+  // Safari includes "Safari/" and "Version/" (or mobile Safari includes "Mobile/")
+  // and does NOT include Chrome, Chromium, CriOS, Edg, FxiOS, Firefox, or OPR.
+  const hasSafariToken = /\bSafari\/\d+/i.test(ua) && !/(Chrome|Chromium|CriOS|Edg|FxiOS|Firefox|OPR|OPT)\b/i.test(ua);
+  return hasSafariToken;
+}
+
 app.get("/api/photo/:sessionId/:photoIndex", async (req, res, next) => {
   try {
     const session = sessions.get(req.params.sessionId);
@@ -391,7 +399,7 @@ app.get("/api/photo/:sessionId/:photoIndex", async (req, res, next) => {
     res.setHeader("X-Photo-Name", encodeURIComponent(photo.name));
     res.setHeader("X-Photo-Meta", encodeURIComponent(JSON.stringify(meta)));
 
-    if (photo.ext === ".heic" || photo.ext === ".heif") {
+    if ((photo.ext === ".heic" || photo.ext === ".heif") && !isSafariBrowser(req)) {
       const inputBuffer = await fs.readFile(photo.filePath);
       const jpegBuffer = await heicConvert({
         buffer: inputBuffer,
@@ -402,6 +410,7 @@ app.get("/api/photo/:sessionId/:photoIndex", async (req, res, next) => {
       res.type("image/jpeg");
       return res.send(Buffer.from(jpegBuffer));
     }
+
 
     const mime = MIME_TYPES[photo.ext] || "application/octet-stream";
     res.type(mime);
